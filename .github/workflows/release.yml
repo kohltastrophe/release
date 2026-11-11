@@ -1,0 +1,214 @@
+name: Reusable Release
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Operation mode: auto | check | pr | release | publish"
+        type: string
+        required: false
+        default: "auto"
+      working-directory:
+        description: "Repository root directory"
+        type: string
+        required: false
+        default: "."
+      test-command:
+        description: "Optional bash command to run before kohltastrophe/release"
+        type: string
+        required: false
+        default: ""
+      wait-for-ci:
+        description: "Comma or newline-separated CI workflow filenames to wait for before releasing"
+        type: string
+        required: false
+        default: ""
+      wait-timeout:
+        description: "Maximum minutes to wait for CI workflows to complete"
+        type: string
+        required: false
+        default: "30"
+      publish:
+        description: "Create or update the GitHub Release when releasing"
+        type: boolean
+        required: false
+        default: true
+      major-tag:
+        description: "Update and push the floating major version tag (e.g. v1) on stable releases"
+        type: boolean
+        required: false
+        default: false
+      title:
+        description: "GitHub Release title template (supports {version} and {tag})"
+        type: string
+        required: false
+        default: ""
+      files:
+        description: "Newline or comma-separated release asset paths, globs, or directories"
+        type: string
+        required: false
+        default: ""
+      checksums:
+        description: "Generate and attach SHA256SUMS ('true' or a repo-relative path)"
+        type: string
+        required: false
+        default: ""
+      version-files:
+        description: "Additional version files (newline-separated paths or file:pattern entries)"
+        type: string
+        required: false
+        default: ""
+      tag-prefix:
+        description: "Git tag prefix before SemVer versions"
+        type: string
+        required: false
+        default: ""
+      repo-url:
+        description: "Repository URL override for changelog links"
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: "Validate and preview release notes without pushing or publishing ('true' | 'false' | '')"
+        type: string
+        required: false
+        default: ""
+      artifact-name:
+        description: "Optional workflow artifact name to download before releasing"
+        type: string
+        required: false
+        default: ""
+      artifact-path:
+        description: "Directory to extract artifact-name into"
+        type: string
+        required: false
+        default: "dist"
+      environment:
+        description: "Optional GitHub deployment environment name"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      APP_ID:
+        description: "Optional GitHub App ID for minting a Release PR token"
+        required: false
+      APP_PRIVATE_KEY:
+        description: "Optional GitHub App private key for minting a Release PR token"
+        required: false
+    outputs:
+      should_release:
+        description: "Whether the current commit or tag should publish a release"
+        value: ${{ jobs.release.outputs.should_release || jobs.release-env.outputs.should_release }}
+      should_build:
+        description: "Whether release artifacts should be built (should_release || dry_run)"
+        value: ${{ jobs.release.outputs.should_build || jobs.release-env.outputs.should_build }}
+      dry_run:
+        description: "Whether this invocation ran in dry-run mode"
+        value: ${{ jobs.release.outputs.dry_run || jobs.release-env.outputs.dry_run }}
+      version:
+        description: "Resolved SemVer version without the tag prefix"
+        value: ${{ jobs.release.outputs.version || jobs.release-env.outputs.version }}
+      tag:
+        description: "Resolved Git tag"
+        value: ${{ jobs.release.outputs.tag || jobs.release-env.outputs.tag }}
+      prerelease:
+        description: "Whether the resolved version carries a SemVer prerelease suffix"
+        value: ${{ jobs.release.outputs.prerelease || jobs.release-env.outputs.prerelease }}
+      notes_file:
+        description: "Path to the generated release-notes.md file"
+        value: ${{ jobs.release.outputs.notes_file || jobs.release-env.outputs.notes_file }}
+      release_url:
+        description: "HTML URL of the created or updated GitHub Release"
+        value: ${{ jobs.release.outputs.release_url || jobs.release-env.outputs.release_url }}
+      pr_url:
+        description: "HTML URL of the created or updated Release PR"
+        value: ${{ jobs.release.outputs.pr_url || jobs.release-env.outputs.pr_url }}
+      pr_number:
+        description: "Pull request number of the created or updated Release PR"
+        value: ${{ jobs.release.outputs.pr_number || jobs.release-env.outputs.pr_number }}
+
+jobs:
+  release:
+    if: inputs.environment == ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    outputs:
+      should_release: ${{ steps.run.outputs.should_release }}
+      should_build: ${{ steps.run.outputs.should_build }}
+      dry_run: ${{ steps.run.outputs.dry_run }}
+      version: ${{ steps.run.outputs.version }}
+      tag: ${{ steps.run.outputs.tag }}
+      prerelease: ${{ steps.run.outputs.prerelease }}
+      notes_file: ${{ steps.run.outputs.notes_file }}
+      release_url: ${{ steps.run.outputs.release_url }}
+      pr_url: ${{ steps.run.outputs.pr_url }}
+      pr_number: ${{ steps.run.outputs.pr_number }}
+    steps:
+      - name: Run release
+        id: run
+        uses: kohltastrophe/release/actions/run-release@v1
+        with:
+          mode: ${{ inputs.mode }}
+          working-directory: ${{ inputs.working-directory }}
+          test-command: ${{ inputs.test-command }}
+          wait-for-ci: ${{ inputs.wait-for-ci }}
+          wait-timeout: ${{ inputs.wait-timeout }}
+          publish: ${{ inputs.publish }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+  release-env:
+    if: inputs.environment != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    outputs:
+      should_release: ${{ steps.run.outputs.should_release }}
+      should_build: ${{ steps.run.outputs.should_build }}
+      dry_run: ${{ steps.run.outputs.dry_run }}
+      version: ${{ steps.run.outputs.version }}
+      tag: ${{ steps.run.outputs.tag }}
+      prerelease: ${{ steps.run.outputs.prerelease }}
+      notes_file: ${{ steps.run.outputs.notes_file }}
+      release_url: ${{ steps.run.outputs.release_url }}
+      pr_url: ${{ steps.run.outputs.pr_url }}
+      pr_number: ${{ steps.run.outputs.pr_number }}
+    steps:
+      - name: Run release
+        id: run
+        uses: kohltastrophe/release/actions/run-release@v1
+        with:
+          mode: ${{ inputs.mode }}
+          working-directory: ${{ inputs.working-directory }}
+          test-command: ${{ inputs.test-command }}
+          wait-for-ci: ${{ inputs.wait-for-ci }}
+          wait-timeout: ${{ inputs.wait-timeout }}
+          publish: ${{ inputs.publish }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}

@@ -1,0 +1,273 @@
+name: Reusable npm OIDC Release
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Operation mode: auto | publish (use 'publish' after a caller build job)"
+        type: string
+        required: false
+        default: "auto"
+      working-directory:
+        description: "Repository root directory"
+        type: string
+        required: false
+        default: "."
+      node-version:
+        description: "Node.js version for npm OIDC publishing"
+        type: string
+        required: false
+        default: "24"
+      wait-for-ci:
+        description: "Comma or newline-separated CI workflow filenames to wait for before releasing"
+        type: string
+        required: false
+        default: ""
+      wait-timeout:
+        description: "Maximum minutes to wait for CI workflows to complete"
+        type: string
+        required: false
+        default: "30"
+      install-command:
+        description: "Optional install command when publishing directly from source (ignored when artifact-name is set)"
+        type: string
+        required: false
+        default: ""
+      build-command:
+        description: "Optional build command when publishing directly from source (ignored when artifact-name is set)"
+        type: string
+        required: false
+        default: ""
+      artifact-name:
+        description: "Optional workflow artifact name containing a pre-packed .tgz tarball"
+        type: string
+        required: false
+        default: ""
+      artifact-path:
+        description: "Directory to extract artifact-name into"
+        type: string
+        required: false
+        default: ".npm-pack"
+      staged:
+        description: "Use 'npm stage publish' instead of direct 'npm publish'"
+        type: boolean
+        required: false
+        default: true
+      access:
+        description: "Optional npm --access value ('public' | 'restricted'; omitted when empty)"
+        type: string
+        required: false
+        default: ""
+      provenance:
+        description: "Optional provenance override ('true' | 'false'; omitted when empty so package.json publishConfig applies)"
+        type: string
+        required: false
+        default: ""
+      ignore-scripts:
+        description: "Pass --ignore-scripts to npm publish / npm stage publish"
+        type: boolean
+        required: false
+        default: false
+      publish-github-release:
+        description: "Create or update the GitHub Release after npm publishing"
+        type: boolean
+        required: false
+        default: true
+      major-tag:
+        description: "Update and push the floating major version tag (e.g. v1) on stable releases"
+        type: boolean
+        required: false
+        default: false
+      title:
+        description: "GitHub Release title template"
+        type: string
+        required: false
+        default: ""
+      files:
+        description: "Additional GitHub Release asset paths or globs"
+        type: string
+        required: false
+        default: ""
+      checksums:
+        description: "Generate and attach SHA256SUMS ('true' or a repo-relative path)"
+        type: string
+        required: false
+        default: ""
+      version-files:
+        description: "Additional version files (newline-separated paths or file:pattern entries)"
+        type: string
+        required: false
+        default: ""
+      tag-prefix:
+        description: "Git tag prefix before SemVer versions"
+        type: string
+        required: false
+        default: ""
+      repo-url:
+        description: "Repository URL override for changelog links"
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: "Validate and preview release notes without publishing ('true' | 'false' | '')"
+        type: string
+        required: false
+        default: ""
+      environment:
+        description: "Optional GitHub deployment environment name for publishing"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      APP_ID:
+        description: "Optional GitHub App ID for minting a Release PR token"
+        required: false
+      APP_PRIVATE_KEY:
+        description: "Optional GitHub App private key for minting a Release PR token"
+        required: false
+    outputs:
+      should_release:
+        description: "Whether this run resolved to a publishable release"
+        value: ${{ jobs.prepare.outputs.should_release }}
+      should_build:
+        description: "Whether this run entered build/publish validation"
+        value: ${{ jobs.prepare.outputs.should_build }}
+      version:
+        description: "Resolved SemVer version"
+        value: ${{ jobs.publish.outputs.version || jobs.publish-env.outputs.version || jobs.prepare.outputs.version }}
+      tag:
+        description: "Resolved Git tag"
+        value: ${{ jobs.publish.outputs.tag || jobs.publish-env.outputs.tag || jobs.prepare.outputs.tag }}
+      release_url:
+        description: "HTML URL of the created or updated GitHub Release"
+        value: ${{ jobs.publish.outputs.release_url || jobs.publish-env.outputs.release_url }}
+      pr_url:
+        description: "HTML URL of the created or updated Release PR"
+        value: ${{ jobs.prepare.outputs.pr_url }}
+      pr_number:
+        description: "Pull request number of the created or updated Release PR"
+        value: ${{ jobs.prepare.outputs.pr_number }}
+
+jobs:
+  prepare:
+    if: inputs.mode != 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    outputs:
+      should_release: ${{ steps.run.outputs.should_release }}
+      should_build: ${{ steps.run.outputs.should_build }}
+      dry_run: ${{ steps.run.outputs.dry_run }}
+      version: ${{ steps.run.outputs.version }}
+      tag: ${{ steps.run.outputs.tag }}
+      pr_url: ${{ steps.run.outputs.pr_url }}
+      pr_number: ${{ steps.run.outputs.pr_number }}
+    steps:
+      - name: Prepare release
+        id: run
+        uses: kohltastrophe/release/actions/run-release@v1
+        with:
+          mode: ${{ inputs.mode }}
+          working-directory: ${{ inputs.working-directory }}
+          wait-for-ci: ${{ inputs.wait-for-ci }}
+          wait-timeout: ${{ inputs.wait-timeout }}
+          publish: "false"
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+  publish:
+    needs: prepare
+    if: >-
+      always() && !cancelled() &&
+      inputs.environment == '' &&
+      (
+        (inputs.mode == 'publish' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')) ||
+        (needs.prepare.result == 'success' && needs.prepare.outputs.should_build == 'true')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      release_url: ${{ steps.pub.outputs.release_url }}
+      version: ${{ steps.pub.outputs.version }}
+      tag: ${{ steps.pub.outputs.tag }}
+    steps:
+      - name: Publish npm package and GitHub Release
+        id: pub
+        uses: kohltastrophe/release/actions/publish-npm@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          node-version: ${{ inputs.node-version }}
+          install-command: ${{ inputs.install-command }}
+          build-command: ${{ inputs.build-command }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
+          staged: ${{ inputs.staged }}
+          access: ${{ inputs.access }}
+          provenance: ${{ inputs.provenance }}
+          ignore-scripts: ${{ inputs.ignore-scripts }}
+          should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
+          publish-github-release: ${{ inputs.publish-github-release }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+  publish-env:
+    needs: prepare
+    if: >-
+      always() && !cancelled() &&
+      inputs.environment != '' &&
+      (
+        (inputs.mode == 'publish' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')) ||
+        (needs.prepare.result == 'success' && needs.prepare.outputs.should_build == 'true')
+      )
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      release_url: ${{ steps.pub.outputs.release_url }}
+      version: ${{ steps.pub.outputs.version }}
+      tag: ${{ steps.pub.outputs.tag }}
+    steps:
+      - name: Publish npm package and GitHub Release
+        id: pub
+        uses: kohltastrophe/release/actions/publish-npm@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          node-version: ${{ inputs.node-version }}
+          install-command: ${{ inputs.install-command }}
+          build-command: ${{ inputs.build-command }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
+          staged: ${{ inputs.staged }}
+          access: ${{ inputs.access }}
+          provenance: ${{ inputs.provenance }}
+          ignore-scripts: ${{ inputs.ignore-scripts }}
+          should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
+          publish-github-release: ${{ inputs.publish-github-release }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}

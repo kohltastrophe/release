@@ -1,0 +1,206 @@
+name: "Publish npm OIDC (Internal)"
+description: "Shared npm OIDC Trusted Publishing and GitHub Release publishing step sequence."
+
+inputs:
+  working-directory:
+    required: false
+    default: "."
+  node-version:
+    required: false
+    default: "24"
+  install-command:
+    required: false
+    default: ""
+  build-command:
+    required: false
+    default: ""
+  artifact-name:
+    required: false
+    default: ""
+  artifact-path:
+    required: false
+    default: ".npm-pack"
+  staged:
+    required: false
+    default: "true"
+  access:
+    required: false
+    default: ""
+  provenance:
+    required: false
+    default: ""
+  ignore-scripts:
+    required: false
+    default: "false"
+  should-release:
+    required: false
+    default: "false"
+  publish-github-release:
+    required: false
+    default: "true"
+  major-tag:
+    required: false
+    default: "false"
+  title:
+    required: false
+    default: ""
+  files:
+    required: false
+    default: ""
+  checksums:
+    required: false
+    default: ""
+  version-files:
+    required: false
+    default: ""
+  tag-prefix:
+    required: false
+    default: ""
+  repo-url:
+    required: false
+    default: ""
+  dry-run:
+    required: false
+    default: ""
+  app-id:
+    required: false
+    default: ""
+  app-private-key:
+    required: false
+    default: ""
+
+outputs:
+  release_url:
+    value: ${{ steps.github-release.outputs.release_url }}
+  version:
+    value: ${{ steps.github-release.outputs.version }}
+  tag:
+    value: ${{ steps.github-release.outputs.tag }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Create GitHub App token
+      id: app-token
+      if: inputs.app-id != '' && inputs.app-private-key != ''
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        token: ${{ steps.app-token.outputs.token || github.token }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Download pre-packed npm tarball
+      if: inputs.artifact-name != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.artifact-path }}
+
+    - name: Install dependencies
+      if: inputs.artifact-name == '' && inputs.install-command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL_COMMAND: ${{ inputs.install-command }}
+      run: |
+        set -euo pipefail
+        bash -euo pipefail -c "$INSTALL_COMMAND"
+
+    - name: Build package
+      if: inputs.artifact-name == '' && inputs.build-command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BUILD_COMMAND: ${{ inputs.build-command }}
+      run: |
+        set -euo pipefail
+        bash -euo pipefail -c "$BUILD_COMMAND"
+
+    - name: Ensure latest npm for OIDC Trusted Publishing
+      if: inputs.should-release == 'true'
+      shell: bash
+      run: npm install -g npm@latest
+
+    - name: Publish to npm via OIDC Trusted Publisher
+      if: inputs.should-release == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        ARTIFACT_PATH: ${{ inputs.artifact-path }}
+        STAGED: ${{ inputs.staged }}
+        NPM_ACCESS: ${{ inputs.access }}
+        NPM_PROVENANCE: ${{ inputs.provenance }}
+        NPM_IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        WORKSPACE_ROOT: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        pkg_name="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).name')"
+        pkg_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+        if npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
+          echo "${pkg_name}@${pkg_version} is already on the registry; skipping npm publish"
+          exit 0
+        fi
+
+        args=()
+        if [ "$STAGED" = "true" ]; then
+          args+=(stage publish)
+        else
+          args+=(publish)
+        fi
+
+        if [ -n "$ARTIFACT_NAME" ]; then
+          artifact_dir="$ARTIFACT_PATH"
+          case "$artifact_dir" in
+            /*) ;;
+            *) artifact_dir="$WORKSPACE_ROOT/$artifact_dir" ;;
+          esac
+          shopt -s nullglob
+          tarballs=("$artifact_dir"/*.tgz)
+          shopt -u nullglob
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly 1 .tgz tarball in '$artifact_dir', found ${#tarballs[@]}"
+            exit 1
+          fi
+          args+=("${tarballs[0]}")
+        fi
+
+        if [ -n "$NPM_ACCESS" ]; then
+          args+=(--access "$NPM_ACCESS")
+        fi
+        if [ "$NPM_PROVENANCE" = "true" ]; then
+          args+=(--provenance)
+        elif [ "$NPM_PROVENANCE" = "false" ]; then
+          args+=(--provenance=false)
+        fi
+        if [ "$NPM_IGNORE_SCRIPTS" = "true" ]; then
+          args+=(--ignore-scripts)
+        fi
+
+        npm "${args[@]}"
+
+    - name: Publish GitHub Release
+      id: github-release
+      if: inputs.publish-github-release == 'true'
+      uses: kohltastrophe/release@v1
+      with:
+        mode: publish
+        token: ${{ steps.app-token.outputs.token || github.token }}
+        working-directory: ${{ inputs.working-directory }}
+        major-tag: ${{ inputs.major-tag }}
+        title: ${{ inputs.title }}
+        files: ${{ inputs.files }}
+        checksums: ${{ inputs.checksums }}
+        version-files: ${{ inputs.version-files }}
+        tag-prefix: ${{ inputs.tag-prefix }}
+        repo-url: ${{ inputs.repo-url }}
+        dry-run: ${{ inputs.dry-run }}

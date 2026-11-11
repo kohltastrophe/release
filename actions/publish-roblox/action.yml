@@ -1,0 +1,366 @@
+name: "Publish Roblox / Luau (Internal)"
+description: "Shared Rojo build, Wally package/publish, Pesde publish, Creator Store Open Cloud upload, and GitHub Release publishing."
+
+inputs:
+  working-directory:
+    required: false
+    default: "."
+  version:
+    required: false
+    default: ""
+  should-release:
+    required: false
+    default: "false"
+  dry-run:
+    required: false
+    default: ""
+  rojo-project:
+    required: false
+    default: ""
+  rojo-output:
+    required: false
+    default: ""
+  model-project:
+    required: false
+    default: ""
+  model-output:
+    required: false
+    default: "model.rbxm"
+  wally:
+    required: false
+    default: "false"
+  wally-package:
+    required: false
+    default: "false"
+  wally-package-output:
+    required: false
+    default: ""
+  pesde:
+    required: false
+    default: "false"
+  pesde-index:
+    required: false
+    default: ""
+  pesde-no-verify:
+    required: false
+    default: "false"
+  pesde-version:
+    required: false
+    default: ""
+  pesde-command:
+    required: false
+    default: ""
+  model-asset-id:
+    required: false
+    default: ""
+  major-tag:
+    required: false
+    default: "false"
+  title:
+    required: false
+    default: ""
+  files:
+    required: false
+    default: ""
+  checksums:
+    required: false
+    default: ""
+  version-files:
+    required: false
+    default: ""
+  tag-prefix:
+    required: false
+    default: ""
+  repo-url:
+    required: false
+    default: ""
+  app-id:
+    required: false
+    default: ""
+  app-private-key:
+    required: false
+    default: ""
+  wally-auth-token:
+    required: false
+    default: ""
+  pesde-auth-token:
+    required: false
+    default: ""
+  model-token:
+    required: false
+    default: ""
+
+outputs:
+  release_url:
+    value: ${{ steps.github-release.outputs.release_url }}
+  version:
+    value: ${{ steps.github-release.outputs.version }}
+  tag:
+    value: ${{ steps.github-release.outputs.tag }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Create GitHub App token
+      id: app-token
+      if: inputs.app-id != '' && inputs.app-private-key != ''
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        token: ${{ steps.app-token.outputs.token || github.token }}
+
+    - name: Detect toolchain manifests
+      id: toolchain
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PESDE_ENABLED: ${{ inputs.pesde }}
+        PESDE_VERSION: ${{ inputs.pesde-version }}
+      run: |
+        set -euo pipefail
+        has_rokit="false"
+        rokit_has_pesde="false"
+        if [ -f "rokit.toml" ]; then
+          has_rokit="true"
+          if grep -qE '^\s*pesde\s*=' rokit.toml; then
+            rokit_has_pesde="true"
+          fi
+        fi
+        need_setup_pesde="false"
+        if [ "$PESDE_ENABLED" = "true" ] && { [ -n "$PESDE_VERSION" ] || [ "$rokit_has_pesde" = "false" ]; }; then
+          need_setup_pesde="true"
+        fi
+        {
+          echo "has_rokit=$has_rokit"
+          echo "need_setup_pesde=$need_setup_pesde"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Setup Rokit
+      if: steps.toolchain.outputs.has_rokit == 'true'
+      uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
+      with:
+        token: ${{ github.token }}
+
+    - name: Setup Pesde
+      if: steps.toolchain.outputs.need_setup_pesde == 'true'
+      uses: pesde-pkg/setup@fd77031c12ecfc3031e141a8fe0c8dbf811bb526 # main
+      with:
+        version: ${{ inputs.pesde-version }}
+        token: ${{ github.token }}
+        cwd: ${{ inputs.working-directory }}
+
+    - name: Build Rojo release artifact
+      if: inputs.rojo-project != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ROJO_PROJECT: ${{ inputs.rojo-project }}
+        ROJO_OUTPUT: ${{ inputs.rojo-output }}
+      run: |
+        set -euo pipefail
+        if [ -z "$ROJO_OUTPUT" ]; then
+          echo "::error::rojo-output is required when rojo-project is set"
+          exit 1
+        fi
+        mkdir -p "$(dirname "$ROJO_OUTPUT")"
+        rojo build "$ROJO_PROJECT" --output "$ROJO_OUTPUT"
+
+    - name: Build Rojo Creator Store model
+      if: inputs.model-project != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODEL_PROJECT: ${{ inputs.model-project }}
+        MODEL_OUTPUT: ${{ inputs.model-output }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$MODEL_OUTPUT")"
+        rojo build "$MODEL_PROJECT" --output "$MODEL_OUTPUT"
+
+    - name: Package and verify Wally archive
+      id: wally-pkg
+      if: inputs.wally-package == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        WALLY_PACKAGE_OUTPUT: ${{ inputs.wally-package-output }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        wally package --list
+        rm -f "$RUNNER_TEMP/wally.zip"
+        wally package --output "$RUNNER_TEMP/wally.zip"
+        size="$(stat -c %s "$RUNNER_TEMP/wally.zip")"
+        echo "Wally package: $size bytes (registry limit: 2097152 bytes)"
+        if [ "$size" -gt 2097152 ]; then
+          echo "::error::Wally package exceeds 2 MiB registry limit ($size bytes)"
+          exit 1
+        fi
+        if [ -n "$WALLY_PACKAGE_OUTPUT" ]; then
+          out="${WALLY_PACKAGE_OUTPUT//\{version\}/$VERSION}"
+          mkdir -p "$(dirname "$out")"
+          cp "$RUNNER_TEMP/wally.zip" "$out"
+          echo "artifact=$out" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Dry-run Pesde package validation
+      if: inputs.pesde == 'true' && inputs.should-release != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PESDE_COMMAND: ${{ inputs.pesde-command }}
+        PESDE_INDEX: ${{ inputs.pesde-index }}
+        PESDE_NO_VERIFY: ${{ inputs.pesde-no-verify }}
+      run: |
+        set -euo pipefail
+        if [ -n "$PESDE_COMMAND" ]; then
+          bash -euo pipefail -c "$PESDE_COMMAND"
+          exit 0
+        fi
+        args=(publish --dry-run --yes)
+        if [ -n "$PESDE_INDEX" ]; then
+          args+=(--index "$PESDE_INDEX")
+        fi
+        if [ "$PESDE_NO_VERIFY" = "true" ]; then
+          args+=(--no-verify)
+        fi
+        pesde "${args[@]}"
+
+    - name: Publish to Wally
+      if: inputs.wally == 'true' && inputs.should-release == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        WALLY_AUTH_TOKEN: ${{ inputs.wally-auth-token }}
+      run: |
+        set -euo pipefail
+        if [ -z "$WALLY_AUTH_TOKEN" ]; then
+          echo "::error::WALLY_AUTH_TOKEN secret is required when wally is enabled"
+          exit 1
+        fi
+        wally login --token "$WALLY_AUTH_TOKEN"
+        output="$(wally publish 2>&1)" || {
+          echo "$output"
+          case "$output" in
+            *"already exists"*)
+              echo "::notice::Package version already exists on Wally; continuing"
+              exit 0
+              ;;
+            *) exit 1 ;;
+          esac
+        }
+        echo "$output"
+        case "$output" in
+          *"published successfully"*|*"already exists"*) ;;
+          *)
+            echo "::error::Wally did not confirm publication"
+            exit 1
+            ;;
+        esac
+
+    - name: Publish to Pesde
+      if: inputs.pesde == 'true' && inputs.should-release == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PESDE_AUTH_TOKEN: ${{ inputs.pesde-auth-token }}
+        PESDE_COMMAND: ${{ inputs.pesde-command }}
+        PESDE_INDEX: ${{ inputs.pesde-index }}
+        PESDE_NO_VERIFY: ${{ inputs.pesde-no-verify }}
+      run: |
+        set -euo pipefail
+        if [ -z "$PESDE_AUTH_TOKEN" ]; then
+          echo "::error::PESDE_AUTH_TOKEN secret is required when pesde is enabled"
+          exit 1
+        fi
+        if [ -n "$PESDE_INDEX" ]; then
+          pesde auth --index "$PESDE_INDEX" login --token "$PESDE_AUTH_TOKEN"
+        else
+          pesde auth login --token "$PESDE_AUTH_TOKEN"
+        fi
+        if [ -n "$PESDE_COMMAND" ]; then
+          bash -euo pipefail -c "$PESDE_COMMAND --publish"
+          exit 0
+        fi
+        pub_args=(publish --yes)
+        if [ -n "$PESDE_INDEX" ]; then
+          pub_args+=(--index "$PESDE_INDEX")
+        fi
+        if [ "$PESDE_NO_VERIFY" = "true" ]; then
+          pub_args+=(--no-verify)
+        fi
+        pesde "${pub_args[@]}"
+
+    - name: Publish model to Creator Store
+      if: inputs.model-asset-id != '' && inputs.should-release == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODEL_TOKEN: ${{ inputs.model-token }}
+        MODEL_ASSET_ID: ${{ inputs.model-asset-id }}
+        MODEL_PROJECT: ${{ inputs.model-project }}
+        MODEL_OUTPUT: ${{ inputs.model-output }}
+        ROJO_OUTPUT: ${{ inputs.rojo-output }}
+      run: |
+        set -euo pipefail
+        if [ -z "$MODEL_TOKEN" ]; then
+          echo "::error::MODEL_TOKEN secret is required when model-asset-id is set"
+          exit 1
+        fi
+        model_file="$MODEL_OUTPUT"
+        if [ -z "$MODEL_PROJECT" ] && [ -n "$ROJO_OUTPUT" ]; then
+          model_file="$ROJO_OUTPUT"
+        fi
+        if [ ! -f "$model_file" ]; then
+          echo "::error::Creator Store model file '$model_file' not found"
+          exit 1
+        fi
+        curl --fail-with-body -sS -X PATCH \
+          "https://apis.roblox.com/assets/v1/assets/${MODEL_ASSET_ID}" \
+          -H "x-api-key: ${MODEL_TOKEN}" \
+          -F "request={\"assetId\":\"${MODEL_ASSET_ID}\"};type=application/json" \
+          -F "fileContent=@${model_file};type=model/x-rbxm"
+
+    - name: Assemble release asset list
+      id: assets
+      shell: bash
+      env:
+        ROJO_OUTPUT: ${{ inputs.rojo-output }}
+        WALLY_ARTIFACT: ${{ steps.wally-pkg.outputs.artifact }}
+        EXTRA_FILES: ${{ inputs.files }}
+      run: |
+        set -euo pipefail
+        {
+          echo "files<<__RELEASE_FILES__"
+          if [ -n "$ROJO_OUTPUT" ]; then
+            printf '%s\n' "$ROJO_OUTPUT"
+          fi
+          if [ -n "$WALLY_ARTIFACT" ]; then
+            printf '%s\n' "$WALLY_ARTIFACT"
+          fi
+          if [ -n "$EXTRA_FILES" ]; then
+            printf '%s\n' "$EXTRA_FILES"
+          fi
+          echo "__RELEASE_FILES__"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Publish GitHub Release
+      id: github-release
+      uses: kohltastrophe/release@v1
+      with:
+        mode: publish
+        token: ${{ steps.app-token.outputs.token || github.token }}
+        working-directory: ${{ inputs.working-directory }}
+        major-tag: ${{ inputs.major-tag }}
+        title: ${{ inputs.title }}
+        files: ${{ steps.assets.outputs.files }}
+        checksums: ${{ inputs.checksums }}
+        version-files: ${{ inputs.version-files }}
+        tag-prefix: ${{ inputs.tag-prefix }}
+        repo-url: ${{ inputs.repo-url }}
+        dry-run: ${{ inputs.dry-run }}

@@ -1,0 +1,309 @@
+name: Reusable Roblox & Luau Release
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Operation mode: auto | publish"
+        type: string
+        required: false
+        default: "auto"
+      working-directory:
+        description: "Repository root directory"
+        type: string
+        required: false
+        default: "."
+      wait-for-ci:
+        description: "Comma or newline-separated CI workflow filenames to wait for before releasing"
+        type: string
+        required: false
+        default: ""
+      wait-timeout:
+        description: "Maximum minutes to wait for CI workflows to complete"
+        type: string
+        required: false
+        default: "30"
+      environment:
+        description: "Optional GitHub deployment environment name for publishing"
+        type: string
+        required: false
+        default: ""
+      rojo-project:
+        description: "Optional Rojo project file to build and attach to the GitHub Release"
+        type: string
+        required: false
+        default: ""
+      rojo-output:
+        description: "Output path for rojo-project (required when rojo-project is set)"
+        type: string
+        required: false
+        default: ""
+      model-project:
+        description: "Optional separate Rojo project file for Roblox Creator Store upload"
+        type: string
+        required: false
+        default: ""
+      model-output:
+        description: "Output path for model-project"
+        type: string
+        required: false
+        default: "model.rbxm"
+      wally:
+        description: "Publish to Wally using WALLY_AUTH_TOKEN (idempotent on already-published versions)"
+        type: boolean
+        required: false
+        default: false
+      wally-package:
+        description: "Verify wally package --list and enforce the 2 MiB Wally registry limit"
+        type: boolean
+        required: false
+        default: false
+      wally-package-output:
+        description: "Optional output path for the verified Wally archive (supports {version}; attached to GitHub Release)"
+        type: string
+        required: false
+        default: ""
+      pesde:
+        description: "Publish to Pesde using PESDE_AUTH_TOKEN (runs dry-run validation in dry-run mode)"
+        type: boolean
+        required: false
+        default: false
+      pesde-index:
+        description: "Optional Pesde index name passed to --index"
+        type: string
+        required: false
+        default: ""
+      pesde-no-verify:
+        description: "Pass --no-verify to pesde publish"
+        type: boolean
+        required: false
+        default: false
+      pesde-version:
+        description: "Optional Pesde version for pesde-pkg/setup (defaults to rokit.toml or latest)"
+        type: string
+        required: false
+        default: ""
+      pesde-command:
+        description: "Optional custom Pesde publish script (e.g. 'python3 .github/scripts/publish_pesde.py'; invoked with --publish on release)"
+        type: string
+        required: false
+        default: ""
+      model-asset-id:
+        description: "Optional Roblox Creator Store asset ID to update via Open Cloud using MODEL_TOKEN"
+        type: string
+        required: false
+        default: ""
+      major-tag:
+        description: "Update and push the floating major version tag on stable releases"
+        type: boolean
+        required: false
+        default: false
+      title:
+        description: "GitHub Release title template"
+        type: string
+        required: false
+        default: ""
+      files:
+        description: "Additional GitHub Release asset paths or globs"
+        type: string
+        required: false
+        default: ""
+      checksums:
+        description: "Generate and attach SHA256SUMS ('true' or a repo-relative path)"
+        type: string
+        required: false
+        default: ""
+      version-files:
+        description: "Additional version files (newline-separated paths or file:pattern entries)"
+        type: string
+        required: false
+        default: ""
+      tag-prefix:
+        description: "Git tag prefix before SemVer versions"
+        type: string
+        required: false
+        default: ""
+      repo-url:
+        description: "Repository URL override for changelog links"
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: "Validate and preview release notes without publishing ('true' | 'false' | '')"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      APP_ID:
+        description: "Optional GitHub App ID for minting a Release PR token"
+        required: false
+      APP_PRIVATE_KEY:
+        description: "Optional GitHub App private key for minting a Release PR token"
+        required: false
+      WALLY_AUTH_TOKEN:
+        description: "Wally API token (required when wally is true)"
+        required: false
+      PESDE_AUTH_TOKEN:
+        description: "Pesde registry token (required when pesde is true)"
+        required: false
+      MODEL_TOKEN:
+        description: "Roblox Open Cloud API key (required when model-asset-id is set)"
+        required: false
+    outputs:
+      should_release:
+        description: "Whether this run resolved to a publishable release"
+        value: ${{ jobs.prepare.outputs.should_release }}
+      should_build:
+        description: "Whether this run entered build/publish validation"
+        value: ${{ jobs.prepare.outputs.should_build }}
+      version:
+        description: "Resolved SemVer version"
+        value: ${{ jobs.publish.outputs.version || jobs.publish-env.outputs.version || jobs.prepare.outputs.version }}
+      tag:
+        description: "Resolved Git tag"
+        value: ${{ jobs.publish.outputs.tag || jobs.publish-env.outputs.tag || jobs.prepare.outputs.tag }}
+      release_url:
+        description: "HTML URL of the created or updated GitHub Release"
+        value: ${{ jobs.publish.outputs.release_url || jobs.publish-env.outputs.release_url }}
+      pr_url:
+        description: "HTML URL of the created or updated Release PR"
+        value: ${{ jobs.prepare.outputs.pr_url }}
+      pr_number:
+        description: "Pull request number of the created or updated Release PR"
+        value: ${{ jobs.prepare.outputs.pr_number }}
+
+jobs:
+  prepare:
+    if: inputs.mode != 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    outputs:
+      should_release: ${{ steps.run.outputs.should_release }}
+      should_build: ${{ steps.run.outputs.should_build }}
+      dry_run: ${{ steps.run.outputs.dry_run }}
+      version: ${{ steps.run.outputs.version }}
+      tag: ${{ steps.run.outputs.tag }}
+      pr_url: ${{ steps.run.outputs.pr_url }}
+      pr_number: ${{ steps.run.outputs.pr_number }}
+    steps:
+      - name: Prepare release
+        id: run
+        uses: kohltastrophe/release/actions/run-release@v1
+        with:
+          mode: ${{ inputs.mode }}
+          working-directory: ${{ inputs.working-directory }}
+          wait-for-ci: ${{ inputs.wait-for-ci }}
+          wait-timeout: ${{ inputs.wait-timeout }}
+          publish: "false"
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          dry-run: ${{ inputs.dry-run }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+  publish:
+    needs: prepare
+    if: >-
+      always() && !cancelled() &&
+      inputs.environment == '' &&
+      (
+        (inputs.mode == 'publish' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')) ||
+        (needs.prepare.result == 'success' && needs.prepare.outputs.should_build == 'true')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_url: ${{ steps.pub.outputs.release_url }}
+      version: ${{ steps.pub.outputs.version }}
+      tag: ${{ steps.pub.outputs.tag }}
+    steps:
+      - name: Build and publish Roblox/Luau release
+        id: pub
+        uses: kohltastrophe/release/actions/publish-roblox@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          version: ${{ needs.prepare.outputs.version }}
+          should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
+          dry-run: ${{ inputs.dry-run }}
+          rojo-project: ${{ inputs.rojo-project }}
+          rojo-output: ${{ inputs.rojo-output }}
+          model-project: ${{ inputs.model-project }}
+          model-output: ${{ inputs.model-output }}
+          wally: ${{ inputs.wally }}
+          wally-package: ${{ inputs.wally-package }}
+          wally-package-output: ${{ inputs.wally-package-output }}
+          pesde: ${{ inputs.pesde }}
+          pesde-index: ${{ inputs.pesde-index }}
+          pesde-no-verify: ${{ inputs.pesde-no-verify }}
+          pesde-version: ${{ inputs.pesde-version }}
+          pesde-command: ${{ inputs.pesde-command }}
+          model-asset-id: ${{ inputs.model-asset-id }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          wally-auth-token: ${{ secrets.WALLY_AUTH_TOKEN }}
+          pesde-auth-token: ${{ secrets.PESDE_AUTH_TOKEN }}
+          model-token: ${{ secrets.MODEL_TOKEN }}
+
+  publish-env:
+    needs: prepare
+    if: >-
+      always() && !cancelled() &&
+      inputs.environment != '' &&
+      (
+        (inputs.mode == 'publish' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')) ||
+        (needs.prepare.result == 'success' && needs.prepare.outputs.should_build == 'true')
+      )
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+    outputs:
+      release_url: ${{ steps.pub.outputs.release_url }}
+      version: ${{ steps.pub.outputs.version }}
+      tag: ${{ steps.pub.outputs.tag }}
+    steps:
+      - name: Build and publish Roblox/Luau release
+        id: pub
+        uses: kohltastrophe/release/actions/publish-roblox@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          version: ${{ needs.prepare.outputs.version }}
+          should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
+          dry-run: ${{ inputs.dry-run }}
+          rojo-project: ${{ inputs.rojo-project }}
+          rojo-output: ${{ inputs.rojo-output }}
+          model-project: ${{ inputs.model-project }}
+          model-output: ${{ inputs.model-output }}
+          wally: ${{ inputs.wally }}
+          wally-package: ${{ inputs.wally-package }}
+          wally-package-output: ${{ inputs.wally-package-output }}
+          pesde: ${{ inputs.pesde }}
+          pesde-index: ${{ inputs.pesde-index }}
+          pesde-no-verify: ${{ inputs.pesde-no-verify }}
+          pesde-version: ${{ inputs.pesde-version }}
+          pesde-command: ${{ inputs.pesde-command }}
+          model-asset-id: ${{ inputs.model-asset-id }}
+          major-tag: ${{ inputs.major-tag }}
+          title: ${{ inputs.title }}
+          files: ${{ inputs.files }}
+          checksums: ${{ inputs.checksums }}
+          version-files: ${{ inputs.version-files }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+          repo-url: ${{ inputs.repo-url }}
+          app-id: ${{ secrets.APP_ID }}
+          app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          wally-auth-token: ${{ secrets.WALLY_AUTH_TOKEN }}
+          pesde-auth-token: ${{ secrets.PESDE_AUTH_TOKEN }}
+          model-token: ${{ secrets.MODEL_TOKEN }}
