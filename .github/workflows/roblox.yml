@@ -28,6 +28,21 @@ on:
         type: string
         required: false
         default: ""
+      rokit-version:
+        description: "Optional Rokit version for CompeyDev/setup-rokit (defaults to v1.2.0)"
+        type: string
+        required: false
+        default: "v1.2.0"
+      pre-build-command:
+        description: "Optional bash command to run after toolchain setup and before Rojo/Wally builds"
+        type: string
+        required: false
+        default: ""
+      post-build-command:
+        description: "Optional bash command to run after Rojo/Wally builds and before Pesde/GitHub Release"
+        type: string
+        required: false
+        default: ""
       rojo-project:
         description: "Optional Rojo project file to build and attach to the GitHub Release"
         type: string
@@ -49,7 +64,7 @@ on:
         required: false
         default: "model.rbxm"
       wally:
-        description: "Publish to Wally using WALLY_AUTH_TOKEN (idempotent on already-published versions)"
+        description: "Publish to Wally using WALLY_AUTH_TOKEN (idempotent; skips with notice when secret is unset)"
         type: boolean
         required: false
         default: false
@@ -64,7 +79,7 @@ on:
         required: false
         default: ""
       pesde:
-        description: "Publish to Pesde using PESDE_AUTH_TOKEN (runs dry-run validation in dry-run mode)"
+        description: "Publish to Pesde using PESDE_AUTH_TOKEN (validates locally before release; skips publish with notice when secret is unset)"
         type: boolean
         required: false
         default: false
@@ -93,6 +108,36 @@ on:
         type: string
         required: false
         default: ""
+      model-uploads:
+        description: "Optional newline-separated ASSET_ID=PATH entries to upload in order to Roblox Creator Store using MODEL_TOKEN"
+        type: string
+        required: false
+        default: ""
+      dist-branch:
+        description: "Optional orphan branch name (e.g. dist) to update with release files"
+        type: string
+        required: false
+        default: ""
+      dist-paths:
+        description: "Space or newline-separated repo-relative paths to include on dist-branch"
+        type: string
+        required: false
+        default: ""
+      dist-label:
+        description: "Optional display label for dist-branch commit messages (defaults to repo name)"
+        type: string
+        required: false
+        default: ""
+      artifact-name:
+        description: "Optional workflow artifact name to upload (e.g. release) after building"
+        type: string
+        required: false
+        default: ""
+      artifact-path:
+        description: "Directory or file path to upload when artifact-name is set"
+        type: string
+        required: false
+        default: "dist/"
       major-tag:
         description: "Update and push the floating major version tag on stable releases"
         type: boolean
@@ -141,13 +186,13 @@ on:
         description: "Optional GitHub App private key for minting a Release PR token"
         required: false
       WALLY_AUTH_TOKEN:
-        description: "Wally API token (required when wally is true)"
+        description: "Wally API token (used when wally is true)"
         required: false
       PESDE_AUTH_TOKEN:
-        description: "Pesde registry token (required when pesde is true)"
+        description: "Pesde registry token (used when pesde is true)"
         required: false
       MODEL_TOKEN:
-        description: "Roblox Open Cloud API key (required when model-asset-id is set)"
+        description: "Roblox Open Cloud API key (used when model-asset-id or model-uploads is set)"
         required: false
     outputs:
       should_release:
@@ -230,6 +275,9 @@ jobs:
           version: ${{ needs.prepare.outputs.version }}
           should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
           dry-run: ${{ inputs.dry-run }}
+          rokit-version: ${{ inputs.rokit-version }}
+          pre-build-command: ${{ inputs.pre-build-command }}
+          post-build-command: ${{ inputs.post-build-command }}
           rojo-project: ${{ inputs.rojo-project }}
           rojo-output: ${{ inputs.rojo-output }}
           model-project: ${{ inputs.model-project }}
@@ -243,6 +291,12 @@ jobs:
           pesde-version: ${{ inputs.pesde-version }}
           pesde-command: ${{ inputs.pesde-command }}
           model-asset-id: ${{ inputs.model-asset-id }}
+          model-uploads: ${{ inputs.model-uploads }}
+          dist-branch: ${{ inputs.dist-branch }}
+          dist-paths: ${{ inputs.dist-paths }}
+          dist-label: ${{ inputs.dist-label }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
           major-tag: ${{ inputs.major-tag }}
           title: ${{ inputs.title }}
           files: ${{ inputs.files }}
@@ -282,6 +336,9 @@ jobs:
           version: ${{ needs.prepare.outputs.version }}
           should-release: ${{ (inputs.mode == 'publish' && inputs.dry-run != 'true' && !(inputs.dry-run == '' && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true')) || needs.prepare.outputs.should_release == 'true' }}
           dry-run: ${{ inputs.dry-run }}
+          rokit-version: ${{ inputs.rokit-version }}
+          pre-build-command: ${{ inputs.pre-build-command }}
+          post-build-command: ${{ inputs.post-build-command }}
           rojo-project: ${{ inputs.rojo-project }}
           rojo-output: ${{ inputs.rojo-output }}
           model-project: ${{ inputs.model-project }}
@@ -295,6 +352,12 @@ jobs:
           pesde-version: ${{ inputs.pesde-version }}
           pesde-command: ${{ inputs.pesde-command }}
           model-asset-id: ${{ inputs.model-asset-id }}
+          model-uploads: ${{ inputs.model-uploads }}
+          dist-branch: ${{ inputs.dist-branch }}
+          dist-paths: ${{ inputs.dist-paths }}
+          dist-label: ${{ inputs.dist-label }}
+          artifact-name: ${{ inputs.artifact-name }}
+          artifact-path: ${{ inputs.artifact-path }}
           major-tag: ${{ inputs.major-tag }}
           title: ${{ inputs.title }}
           files: ${{ inputs.files }}
