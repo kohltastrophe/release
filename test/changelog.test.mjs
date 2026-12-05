@@ -36,6 +36,8 @@ describe("changelog & conventional commits", () => {
 				{ subject: "perf: cache regex compilation" },
 				{ subject: "docs: tighten guides" },
 				{ subject: 'Revert "feat: experimental flag"' },
+				{ subject: "Squashed 'vendor/ouro/' content from commit 7159b779" },
+				{ subject: "Squashed 'vendor/ouro/' changes from 7159b779..a1b2c3d4" },
 				{ subject: "chore: release 0.3.0 (#42)" },
 			],
 			{ repoUrl: "https://github.com/owner/pkg" },
@@ -136,12 +138,21 @@ describe("changelog & conventional commits", () => {
 			"feat(parser ): trailing space",
 			"feat(a(b)): nested parens",
 			"feat (parser): detached scope",
+			"Squashed 'vendor/ouro/' invalid summary",
+			"Squashed '' content from commit 7159b779",
 		]) {
 			assert.throws(
 				() => validateCommitSubject(invalid),
 				/invalid Conventional Commit subject/,
 			);
 		}
+		assert.throws(
+			() =>
+				buildChangelogFromCommits("1.0.0", [
+					{ subject: "Squashed 'vendor/ouro/' invalid summary" },
+				]),
+			/invalid Conventional Commit subject/,
+		);
 		assert.deepEqual(splitTrailingPrRef("stop hat cache leak (#579)5"), {
 			text: "stop hat cache leak",
 			pr: "579",

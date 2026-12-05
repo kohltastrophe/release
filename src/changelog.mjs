@@ -15,6 +15,8 @@ const COMMIT_RE =
 	/^(feat|fix|perf|docs|refactor|test|build|ci|chore|revert|security)(?:\([^\s()\r\n](?:[^()\r\n]*[^\s()\r\n])?\))?(!)?:\s+(.+)$/;
 export const RELEASE_COMMIT_RE =
 	/^chore(?:\(release\))?:\s*release\s+(?:[A-Za-z_-]*?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s+\(#\d+\))?$/i;
+export const IGNORED_COMMIT_RE =
+	/^(?:Revert "|Merge |Squashed '[^'\r\n]+' (?:content from commit [0-9a-f]+|changes from [0-9a-f]+\.\.[0-9a-f]+)$)/;
 const TRAILING_PR_RE = /^(.*?)\s*\(#(\d+)\)[0-9.)\s]*$/;
 
 function escapeRegExp(value) {
@@ -324,7 +326,7 @@ export function buildChangelogFromCommits(baseVersion, commits, options) {
 
 	for (const raw of commits) {
 		const subject = raw.subject.trim();
-		if (!subject || /^Revert "|^Merge /.test(subject)) continue;
+		if (!subject || IGNORED_COMMIT_RE.test(subject)) continue;
 		let parsed;
 		try {
 			parsed = validateCommitSubject(subject);

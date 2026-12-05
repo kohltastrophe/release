@@ -258,7 +258,11 @@ describe("end-to-end CLI & GitHub Action workflows", () => {
 			assert.match(readFileSync(join(dir, "release-notes.md"), "utf8"), /Add new widget\./);
 			assert.match(readFileSync(autoDrySummary, "utf8"), /### Dry run:/);
 
-			// Check mode stays silent on $GITHUB_STEP_SUMMARY
+			// Check mode ignores git subtree --squash commits while still staying silent on $GITHUB_STEP_SUMMARY
+			gitCommit(
+				dir,
+				"Squashed 'vendor/lib/' content from commit 7159b779\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: 7159b7792018cad8e9a687dff425a8b856a0814c",
+			);
 			const checkSummary = join(dir, "check-summary.md");
 			withEnv(
 				{
@@ -270,6 +274,9 @@ describe("end-to-end CLI & GitHub Action workflows", () => {
 					main(["--check"], { log: silentLog });
 				},
 			);
+			withEnv({ INPUT_WORKING_DIRECTORY: dir }, () => {
+				main(["--check"], { log: silentLog });
+			});
 			assert.equal(existsSync(checkSummary), false);
 
 			// Local bump `release minor` -> re-bump `release 0.2.0` -> release commit flow

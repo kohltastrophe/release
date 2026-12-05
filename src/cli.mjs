@@ -5,6 +5,7 @@ import {
 	appendGithubReleaseSections,
 	buildChangelogFromCommits,
 	extractReleaseNotes,
+	IGNORED_COMMIT_RE,
 	parseReleaseCommitSubject,
 	prepareRelease,
 	validateCommitSubject,
@@ -395,7 +396,7 @@ function runCheckMode({
 		buildChangelogFromCommits(baseTagVer ?? currentVersion, readCommitsInRange(root, range));
 	} else if (!prTitle) {
 		const headSubject = headCommitSubject(root);
-		if (headSubject && !/^Revert "|^Merge /.test(headSubject)) {
+		if (headSubject && !IGNORED_COMMIT_RE.test(headSubject)) {
 			validateCommitSubject(headSubject);
 		}
 	}
