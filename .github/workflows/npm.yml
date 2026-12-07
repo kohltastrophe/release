@@ -152,6 +152,9 @@ jobs:
   prepare:
     if: inputs.mode != 'publish'
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
@@ -191,6 +194,9 @@ jobs:
         (needs.prepare.result == 'success' && needs.prepare.outputs.should_build == 'true')
       )
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -237,6 +243,9 @@ jobs:
       )
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
