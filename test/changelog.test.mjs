@@ -72,6 +72,37 @@ describe("changelog & conventional commits", () => {
 		]);
 		assert.equal(breaking1x.bump, "major");
 
+		// A footer runs to a blank line or the next trailer, and a commit may have several
+		const wrapped = buildChangelogFromCommits("0.6.0", [
+			{
+				subject: "feat!: tighten the api",
+				body: [
+					"Why this changed.",
+					"",
+					"BREAKING CHANGE: `drag` returns a handle",
+					"instead of two values.  Read",
+					"  `handle.dragging`",
+					"BREAKING-CHANGE: drop `watch`\r",
+					"Refs: #12",
+					"not part of the note",
+				].join("\n"),
+			},
+			{
+				subject: "fix: move the footer up",
+				body: "BREAKING CHANGE:\nstarts on the next line\n\nunrelated paragraph",
+			},
+		]);
+		assert.equal(
+			wrapped.markdown,
+			[
+				"### Changed",
+				"",
+				"- **Breaking:** `drag` returns a handle instead of two values. Read `handle.dragging`.",
+				"- **Breaking:** Drop `watch`.",
+				"- **Breaking:** Starts on the next line.",
+			].join("\n"),
+		);
+
 		// Deduplicates identical bullets and upgrades SHA link when later duplicate carries a PR ref
 		const nonStrict = buildChangelogFromCommits(
 			"1.0.0",

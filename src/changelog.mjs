@@ -297,6 +297,27 @@ export function validateCommitSubject(subject) {
 	};
 }
 
+const TRAILER_RE = /^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z-]*)(?:: | #|:$)/;
+
+/** Returns each `BREAKING CHANGE:` footer in `body` as one line, joining the lines a commit message wraps it onto. */
+function breakingNotes(body) {
+	const notes = [];
+	let open = false;
+	for (const raw of (body ?? "").split(/\r?\n/)) {
+		const line = raw.trim();
+		const start = /^BREAKING[ -]CHANGE:\s*(.*)$/.exec(line);
+		if (start) {
+			notes.push(start[1]);
+			open = true;
+		} else if (!line || TRAILER_RE.test(line)) {
+			open = false;
+		} else if (open) {
+			notes.push(`${notes.pop()} ${line}`);
+		}
+	}
+	return notes.map((note) => note.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
 /** Parses Conventional Commits and returns the inferred semver bump and Keep a Changelog sections. */
 export function buildChangelogFromCommits(baseVersion, commits, options) {
 	const strict = options?.strict ?? true;
@@ -337,18 +358,14 @@ export function buildChangelogFromCommits(baseVersion, commits, options) {
 		if (RELEASE_COMMIT_RE.test(subject)) continue;
 
 		const { text: subjectText, pr: subjectPr } = splitTrailingPrRef(parsed.description);
-		const breakingMatch = /^BREAKING[ -]CHANGE:\s*(.+)$/m.exec(raw.body ?? "");
-		if (parsed.breaking || breakingMatch) {
+		const notes = breakingNotes(raw.body);
+		if (parsed.breaking || notes.length > 0) {
 			if (base.major > 0) hasMajorBreaking = true;
 			else if (parsed.type === "feat") hasMinor = true;
 			else hasPatch = true;
-			recordBullet(
-				changed,
-				breakingMatch ? breakingMatch[1] : subjectText,
-				subjectPr,
-				raw.sha,
-				true,
-			);
+			for (const text of notes.length > 0 ? notes : [subjectText]) {
+				recordBullet(changed, text, subjectPr, raw.sha, true);
+			}
 		} else if (parsed.type === "feat") {
 			hasMinor = true;
 			recordBullet(added, subjectText, subjectPr, raw.sha);
